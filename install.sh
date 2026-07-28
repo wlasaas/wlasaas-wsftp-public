@@ -34,7 +34,10 @@ set -a; . ./.env; set +a
 : "${WSFTP_VERSION:?defina WSFTP_VERSION no .env}"
 : "${AWS_REGION:?defina AWS_REGION no .env}"
 : "${ECR_REGISTRY:?defina ECR_REGISTRY no .env}"
+: "${WSFTP_INSTANCE_ID:?defina WSFTP_INSTANCE_ID no .env (fornecido pela WLA)}"
+: "${WSFTP_LICENSE_KEY:?defina WSFTP_LICENSE_KEY no .env (fornecido pela WLA)}"
 WSFTP_WEB_PORT="${WSFTP_WEB_PORT:-8031}"
+LICENSE_HOST="painel.wlasaas.com"
 
 # ---- Dependências -----------------------------------------------------------
 # Instala apenas o que falta. NÃO faz "dnf update" do sistema inteiro (evita
@@ -91,6 +94,20 @@ aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS 
 info "Baixando imagem WSFTP $WSFTP_VERSION..."
 $DC pull
 
+# ---- Validação da licença ---------------------------------------------------
+# Só avisa: uma instalação nova funciona por alguns dias mesmo sem conseguir
+# validar, para não travar o deploy por causa de firewall. Mas se o bloqueio
+# não for resolvido, os usuários finais deixam de conseguir entrar.
+if ! curl -sf --max-time 10 -o /dev/null "https://$LICENSE_HOST/wsftp-license" \
+     -H "Authorization: Bearer $WSFTP_LICENSE_KEY" \
+     -H "X-WSFTP-Instance-Id: $WSFTP_INSTANCE_ID"; then
+  warn "Não foi possível validar a licença em https://$LICENSE_HOST"
+  warn "Libere no firewall a SAÍDA HTTPS (porta 443) para $LICENSE_HOST e rode novamente."
+  warn "A instalação continua, mas resolva isso antes do prazo de tolerância acabar."
+else
+  info "Licença validada com a WLA."
+fi
+
 # ---- Diretórios de dados (perms do usuário do container: 1000:1000) ---------
 mkdir -p docker/data docker/backups docker/db
 chown -R 1000:1000 docker/data docker/backups docker/db
@@ -110,10 +127,21 @@ for _ in $(seq 1 30); do
 done
 [ -n "$ok" ] || die "Serviço não respondeu healthz. Veja: $DC logs"
 
+# ---- Situação da licença ----------------------------------------------------
+LIC_STATE="$(curl -s --max-time 5 "http://localhost:$WSFTP_WEB_PORT/static/license/state.json" || true)"
+LIC_ATE="$(printf '%s' "$LIC_STATE" | sed -n 's/.*"expires_at": *"\([0-9-]*\)".*/\1/p')"
+LIC_STATUS="$(printf '%s' "$LIC_STATE" | sed -n 's/.*"status": *"\([a-z]*\)".*/\1/p')"
+
 # ---- Resumo -----------------------------------------------------------------
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"; IP="${IP:-SEU_IP}"
 echo -e "\n${GREEN}=== Instalação concluída (WSFTP $WSFTP_VERSION) ===${NC}"
 echo -e "- Painel Web: http://$IP:$WSFTP_WEB_PORT"
 echo -e "- SFTP:       sftp://$IP:${WSFTP_SFTP_PORT:-1222}"
 echo -e "- Admin:      ${WSFTP_ADMIN_USER:-wlasaas} (senha definida no .env)"
+case "$LIC_STATUS" in
+  active|expiring) echo -e "- Licença:    válida até $LIC_ATE" ;;
+  expired)         warn "Licença expirada${LIC_ATE:+ em $LIC_ATE} — os usuários finais não conseguirão entrar. Contate o Suporte WLA." ;;
+  unreachable)     warn "Licença sem contato com a WLA — verifique a saída HTTPS para $LICENSE_HOST." ;;
+  *)               warn "Situação da licença ainda indeterminada. Consulte: $DC logs wsftp | grep license" ;;
+esac
 echo -e "${YELLOW}Lembre: troque a senha padrão e configure o firewall.${NC}"

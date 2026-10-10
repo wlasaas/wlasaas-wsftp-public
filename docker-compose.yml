@@ -16,12 +16,14 @@ services:
     environment:
       - SFTPGO_LOG_FILE_PATH=""              # logs para stdout (docker logs)
       - SFTPGO_DEFAULT_ADMIN_USERNAME=${WSFTP_ADMIN_USER:-wlasaas}
-      - SFTPGO_DEFAULT_ADMIN_PASSWORD=${WSFTP_ADMIN_PASSWORD:-wlasaas}
+      # Sem default: o admin não é bloqueado por licença vencida (ver LICENCA),
+      # então essa senha é o que separa um estranho do painel.
+      - SFTPGO_DEFAULT_ADMIN_PASSWORD=${WSFTP_ADMIN_PASSWORD:?defina WSFTP_ADMIN_PASSWORD no .env}
       - SFTPGO_DATA_PROVIDER__DRIVER=sqlite
       - SFTPGO_DATA_PROVIDER__NAME=sftpgo.db
-      # Licença de uso, fornecida pela WLA. Sem elas o serviço não inicia.
-      - WSFTP_INSTANCE_ID=${WSFTP_INSTANCE_ID:?defina WSFTP_INSTANCE_ID no .env (fornecido pela WLA)}
-      - WSFTP_LICENSE_KEY=${WSFTP_LICENSE_KEY:?defina WSFTP_LICENSE_KEY no .env (fornecido pela WLA)}
+      # Licença: nada é exigido do cliente. O código da instalação é gerado pelo
+      # serviço na 1ª execução (docker exec wsftp wsftp-gate code). Opcional: fixar um código.
+      - WSFTP_INSTALLATION_CODE=${WSFTP_INSTALLATION_CODE:-}
     healthcheck:
       # A imagem não inclui curl/wget; `sftpgo ping` é o health check nativo.
       test: ["CMD", "sftpgo", "ping"]

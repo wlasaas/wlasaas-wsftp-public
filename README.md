@@ -19,37 +19,54 @@ Aqui você só baixa a versão certa do registry e sobe — sem editar arquivos 
 Mais: Docker 20.10+, Docker Compose v2, e **credenciais IAM read-only do ECR** (fornecidas pela WLA).
 O `install.sh` instala Docker/Compose/Git/AWS CLI se faltarem.
 
-**Rede:** o servidor precisa de **saída HTTPS (porta 443) para `painel.wlasaas.com`**, usada para
-validar a licença de uso. Libere no firewall antes de instalar.
+**Rede:** o servidor precisa de **saída HTTPS (porta 443)** para o servidor de validação de licença da
+WLA. Libere no firewall antes de instalar (o endereço exato é informado pelo Suporte WLA).
 
 ---
 
 ## Licença de uso
 
-O WSFTP é licenciado por instalação. A WLA fornece dois valores para o seu `.env`:
+O WSFTP é licenciado por instalação. **Você não configura nenhuma chave de licença.** Na primeira
+execução o serviço gera um **código da instalação** (guardado em `docker/db`, portanto preservado
+entre atualizações). O fluxo de ativação é:
 
-```dotenv
-WSFTP_INSTANCE_ID=...
-WSFTP_LICENSE_KEY=...
-```
+1. O `install.sh` mostra o código ao final da instalação. Para vê-lo a qualquer momento:
 
-Sem eles o serviço não inicia. O que esperar:
+   ```bash
+   docker exec wsftp wsftp-gate code
+   ```
+
+2. Envie o código ao **Suporte WLA**. O administrador da WLA cadastra o código na aba **Ativação** do seu
+   cliente no painel e liga o WSFTP.
+3. A ativação é aplicada automaticamente em até 6 horas. Para aplicar na hora:
+
+   ```bash
+   docker compose restart wsftp
+   ```
+
+Uma instalação nova funciona normalmente por **72 horas** mesmo sem estar ativada, para dar tempo de
+enviar o código. Passado esse prazo sem ativação, o acesso dos usuários finais é interrompido.
+
+O que esperar:
 
 | Situação | O que acontece |
 |----------|----------------|
 | Licença válida | Funcionamento normal. |
 | Faltando 30 dias ou menos | Aviso no topo das telas do painel, com a data de vencimento. Nada é bloqueado. |
-| Licença vencida | **Os usuários finais deixam de conseguir entrar** (painel web, SFTP, FTP e WebDAV). O **administrador continua acessando** o painel normalmente, inclusive para gerar backup dos dados. |
-| Servidor sem acesso a `painel.wlasaas.com` | Funciona normalmente por um período de tolerância. Passado esse prazo, o acesso dos usuários finais é interrompido — por isso a liberação de firewall é um requisito. |
+| Licença vencida, desativada ou não cadastrada | **Os usuários finais deixam de conseguir entrar** (painel web, SFTP, FTP e WebDAV). O **administrador continua acessando** o painel normalmente, inclusive para gerar backup dos dados. |
+| Servidor sem acesso ao servidor de validação | Funciona normalmente por até **72 horas** sem conseguir validar. Passado esse prazo, o acesso dos usuários finais é interrompido — por isso a liberação de firewall é um requisito. |
 
 Nenhum arquivo é apagado em nenhuma hipótese. Para renovar ou tirar dúvidas, fale com o **Suporte WLA**.
 
-> As variáveis acima e as chaves de configuração relacionadas à licença não podem ser
-> alteradas ou removidas: o serviço detecta a mudança e se recusa a iniciar.
+> As chaves de configuração relacionadas à licença não podem ser alteradas ou removidas: o serviço
+> detecta a mudança e se recusa a iniciar.
 
 ### Verificar a situação da licença
 
 ```bash
+# código da instalação
+docker exec wsftp wsftp-gate code
+
 # resumo (data de validade e situação atual)
 curl -s http://localhost:${WSFTP_WEB_PORT:-8031}/static/license/state.json
 
@@ -63,31 +80,21 @@ O campo `status` responde:
 |----------|-------------|
 | `active` | Licença válida, sem pendências. |
 | `expiring` | Dentro do período de aviso — veja `expires_at`. |
-| `unreachable` | O servidor não está conseguindo falar com `painel.wlasaas.com`. **Verifique o firewall**: se não for resolvido, o acesso dos usuários será interrompido. |
-| `expired` | Licença vencida ou suspensa — fale com o Suporte WLA. |
+| `bootstrap` | Instalação nova ainda sem resposta da WLA (janela de 72 horas). Envie o código da instalação ao Suporte WLA. |
+| `unreachable` | O servidor não está conseguindo validar a licença com a WLA. **Verifique o firewall**: se não for resolvido, o acesso dos usuários será interrompido. |
+| `expired` | Licença vencida, suspensa, não cadastrada ou não verificável (inclui relógio do servidor voltado) — fale com o Suporte WLA. |
 
 ### Renovação
 
 A renovação é feita **pela WLA, no painel** — você não precisa alterar nada no servidor.
-A nova validade é aplicada automaticamente em até 6 horas. Para aplicar na hora:
-
-```bash
-docker compose restart wsftp
-```
-
-As variáveis do `.env` só mudam se o Suporte WLA enviar uma **chave nova** (o que
-invalida a anterior).
+A nova validade é aplicada automaticamente em até 6 horas (ou na hora, com
+`docker compose restart wsftp`).
 
 ### Requisito de rede
 
-O servidor precisa de **saída HTTPS (443) para `painel.wlasaas.com`**. Para testar:
-
-```bash
-curl -sI https://painel.wlasaas.com/wsftp-license | head -1
-```
-
-Qualquer resposta HTTP (inclusive `401`) confirma que o caminho está liberado. Se der
-timeout ou falha de DNS, libere no firewall antes de prosseguir.
+O servidor precisa de **saída HTTPS (443)** para o servidor de validação da WLA. Se a saída for
+bloqueada, o serviço segue funcionando por até 72 horas e depois bloqueia os usuários finais.
+Confirme com o Suporte WLA o endereço a liberar.
 
 ---
 
@@ -103,7 +110,8 @@ cd wsftp
 cp .env.example .env
 nano .env            # ajuste WSFTP_VERSION, portas e WSFTP_ADMIN_PASSWORD
 
-# 3. Instalar (pede as credenciais IAM read-only do ECR na 1ª vez)
+# 3. Instalar (pede as credenciais IAM read-only do ECR na 1ª vez e,
+#    ao final, mostra o código da instalação para enviar à WLA)
 chmod +x install.sh
 sudo ./install.sh
 ```
@@ -118,6 +126,9 @@ sudo ./install.sh
 - Admin: `wlasaas` / senha definida no `.env`
 
 Troque a senha padrão e configure o firewall após o primeiro acesso.
+
+**Ativação:** ao final, o `install.sh` exibe o **código da instalação**. Envie-o ao Suporte WLA para
+cadastro na aba Ativação do painel (veja [Licença de uso](#licença-de-uso)).
 
 ---
 
@@ -456,8 +467,13 @@ scp -P 1222 USUARIO@IP_DO_SERVIDOR:/arquivo.txt ./                 # baixa
 | Permissão negada em `docker/data` | `chown -R 1000:1000 docker/data docker/db docker/backups`. |
 | Mudou a versão e não atualizou | `docker compose pull` antes do `up -d`; confira `WSFTP_VERSION` no `.env`. |
 | Esqueceu a senha do admin | `docker exec wsftp sftpgo resetpwd <usuário>`. |
-| Usuários não conseguem entrar, mas o admin entra | Licença vencida ou sem validação. Veja `curl -s localhost:$WSFTP_WEB_PORT/static/license/state.json` e `docker compose logs wsftp \| grep license`. Confirme a saída HTTPS para `painel.wlasaas.com` e contate o Suporte WLA. |
-| Serviço não inicia, log diz `Configuracao invalida` | Falta `WSFTP_INSTANCE_ID`/`WSFTP_LICENSE_KEY` no `.env`, ou alguma configuração de licença foi alterada. Contate o Suporte WLA. |
+| Usuários não conseguem entrar, mas o admin entra | Licença vencida, desativada ou não reconhecida. Confira se o **código da instalação** (`docker exec wsftp wsftp-gate code`) foi cadastrado na aba Ativação do painel pela WLA e se a licença está ligada. Veja também `curl -s localhost:$WSFTP_WEB_PORT/static/license/state.json` e `docker compose logs wsftp \| grep license`. |
+| Banner amarelo "sem contato com a WLA" (`unreachable`) | O servidor não consegue validar a licença. Libere a saída HTTPS (443) no firewall; funciona por até 72 horas assim, depois bloqueia os usuários. |
+| Banner de licença perto do vencimento (`expiring`) | Faltam 30 dias ou menos (vermelho a partir de 7). Peça a renovação ao Suporte WLA — nada precisa ser alterado no servidor. |
+| Usuários bloqueados logo após uma instalação nova | Passaram as 72 horas de tolerância sem ativação. Envie o código da instalação ao Suporte WLA e, depois de cadastrado, rode `docker compose restart wsftp`. |
+| Licença bloqueada com o relógio do servidor alterado | O serviço detecta relógio voltado (mais de 5 minutos para trás) e bloqueia. Acerte a data/hora do servidor (NTP: `chronyc makestep` ou `timedatectl set-ntp true`) e reinicie o serviço. Se persistir, contate o Suporte WLA. |
+| Perdeu o código da instalação | `docker exec wsftp wsftp-gate code`. Ele fica em `docker/db` — **não apague** essa pasta; um código novo exigiria novo cadastro pela WLA. |
+| Serviço não inicia, log diz `Configuracao invalida` | Alguma configuração de licença foi alterada ou removida (hook, templates, arquivos do serviço), ou o `.env`/compose foi modificado nesse ponto. Restaure o `docker-compose.yml` original e contate o Suporte WLA. |
 
 ---
 

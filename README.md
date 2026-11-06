@@ -64,8 +64,11 @@ Nenhum arquivo é apagado em nenhuma hipótese. Para renovar ou tirar dúvidas, 
 ### Verificar a situação da licença
 
 ```bash
-# código da instalação
+# código da instalação (a qualquer momento)
 docker exec wsftp wsftp-gate code
+
+# o mesmo código, na linha de log gerada na primeira subida
+docker compose logs wsftp | grep "código da instalação"
 
 # resumo (data de validade e situação atual)
 curl -s http://localhost:${WSFTP_WEB_PORT:-8031}/static/license/state.json
@@ -73,6 +76,10 @@ curl -s http://localhost:${WSFTP_WEB_PORT:-8031}/static/license/state.json
 # histórico de validações e eventuais bloqueios
 docker compose logs wsftp | grep license
 ```
+
+Enquanto a licença ainda não foi ativada (`bootstrap`) ou está vencida (`expired`), o **painel admin**
+do WSFTP (`/web/admin`) mostra um aviso no topo com o **código da instalação**, pronto para copiar e
+enviar ao Suporte WLA. Depois de ativada, o aviso some.
 
 O campo `status` responde:
 
